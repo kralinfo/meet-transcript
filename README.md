@@ -5,10 +5,9 @@ App simples para gravar áudio, transcrever no navegador e gerar resumo via API 
 ## Provedores de resumo suportados
 
 A API escolhe o provedor nesta ordem (se `SUMMARY_PROVIDER` não for definido):
-1. `ollama` (se `OLLAMA_URL` existir)
-2. `huggingface` (se `HF_API_KEY` existir)
+1. `huggingface` (tenta mesmo sem token)
+2. `ollama` (fallback automático, se `OLLAMA_URL` existir)
 3. `anthropic` (se `ANTHROPIC_API_KEY` existir)
-4. fallback para `huggingface` (retorna erro claro se faltar token)
 
 Você também pode forçar:
 - `SUMMARY_PROVIDER=ollama`
@@ -25,7 +24,7 @@ Você também pode forçar:
 - `OLLAMA_MODEL` (opcional, padrão: `llama3.2:3b`)
 
 ### Hugging Face (free tier cloud)
-- `HF_API_KEY` (token gratuito da conta Hugging Face)
+- `HF_API_KEY` (opcional, token gratuito para limites maiores e modelos protegidos)
 - `HF_MODEL` (opcional, padrão: `google/flan-t5-base`)
 
 ### Anthropic (pago)
@@ -49,11 +48,17 @@ export OLLAMA_MODEL=llama3.2:3b
 
 ```zsh
 export SUMMARY_PROVIDER=huggingface
-export HF_API_KEY=hf_xxx_seu_token
 export HF_MODEL=google/flan-t5-base
+```
+
+Token opcional (recomendado para mais estabilidade):
+
+```zsh
+export HF_API_KEY=hf_xxx_seu_token
 ```
 
 ## Observações
 
 - Em deploy (ex.: Vercel), `OLLAMA_URL=http://127.0.0.1:11434` **não funciona**; use endpoint público de Ollama ou Hugging Face.
-- Se o modelo do Hugging Face exigir autenticação, a API retorna `detail` com instrução para configurar token.
+- Se o Hugging Face falhar e `OLLAMA_URL` estiver configurado, a API tenta `ollama` automaticamente.
+- Se o modelo do Hugging Face exigir autenticação, a API retorna `detail` sugerindo configurar `HF_API_KEY`.

@@ -53,10 +53,16 @@ function getHuggingFaceModel() {
 function getProvider() {
   const forced = String(process.env.SUMMARY_PROVIDER || "").trim().toLowerCase();
   if (forced === "ollama" || forced === "huggingface" || forced === "anthropic") return forced;
-  if (getOllamaUrl()) return "ollama";
-  if (getHuggingFaceApiKey()) return "huggingface";
-  if (getAnthropicApiKey()) return "anthropic";
-  return "huggingface";
+  return "";
+}
+
+function getProviderCandidates() {
+  const forced = getProvider();
+  if (forced) return { forced: true, providers: [forced] };
+  const providers = ["huggingface"];
+  if (getOllamaUrl()) providers.push("ollama");
+  if (getAnthropicApiKey()) providers.push("anthropic");
+  return { forced: false, providers };
 }
 
 function parseHuggingFaceErrorMessage(payload, status) {
@@ -198,20 +204,20 @@ module.exports = async (req, res) => {
   if (allowed && req.headers.origin && req.headers.origin !== allowed)
     return res.status(403).json({ error: "Origem não permitida" });
 
-  const provider = getProvider();
-  if (provider === "ollama" && !getOllamaUrl()) {
+  const candidates = getProviderCandidates();
+  if (!candidates.providers.length) {
+    return res.status(500).json({
+      error: "Serviço não configurado",
+      detail: "Defina OLLAMA_URL (grátis/local), HF_API_KEY (opcional) ou ANTHROPIC_API_KEY"
+    });
+  }
+  if (candidates.forced && candidates.providers[0] === "ollama" && !getOllamaUrl()) {
     return res.status(500).json({
       error: "Serviço não configurado",
       detail: "Defina OLLAMA_URL para usar o provedor local"
     });
   }
-  if (provider === "huggingface" && !getHuggingFaceApiKey()) {
-    return res.status(503).json({
-      error: "Hugging Face exige autenticação para este modelo",
-      detail: "Defina HF_API_KEY (token gratuito) ou configure OLLAMA_URL"
-    });
-  }
-  if (provider === "anthropic" && !getAnthropicApiKey()) {
+  if (candidates.forced && candidates.providers[0] === "anthropic" && !getAnthropicApiKey()) {
     return res.status(500).json({
       error: "Serviço não configurado",
       detail: "Defina ANTHROPIC_API_KEY para usar o provedor Anthropic"
@@ -229,14 +235,24 @@ module.exports = async (req, res) => {
   const instruction = PROMPTS[body.topic];
   if (text.length < 30 || !instruction) return res.status(400).json({ error: "Texto curto demais ou tópico inválido" });
 
-  try {
-    const summary = await providers[provider](SYSTEM, `${instruction}\n\n<transcricao>\n${text}\n</transcricao>`);
-    return res.status(200).json({ summary });
-  } catch (e) {
-    const status = e.status || 503;
-    return res.status(status === 429 ? 429 : 503).json({
-      error: "IA indisponível ou no limite de uso",
-      detail: e.message || `Erro ao chamar ${provider}`
-    });
+  const prompt = `${instruction}\n\n<transcricao>\n${text}\n</transcricao>`;
+  const failures = [];
+  for (const provider of candidates.providers) {
+    if (provider === "ollama" && !getOllamaUrl()) continue;
+    if (provider === "anthropic" && !getAnthropicApiKey()) continue;
+    try {
+      const summary = await providers[provider](SYSTEM, prompt);
+      return res.status(200).json({ summary, provider });
+    } catch (e) {
+      failures.push({ provider, status: e.status || 503, message: e.message || `Erro ao chamar ${provider}` });
+      if (candidates.forced) break;
+    }
   }
+
+  const first = failures[0] || { status: 503, message: "Falha ao gerar resumo" };
+  const detail = failures.map((f) => `${f.provider}: ${f.message}`).join(" | ");
+  return res.status(first.status === 429 ? 429 : 503).json({
+    error: "IA indisponível ou no limite de uso",
+    detail: detail || first.message
+  });
 };
