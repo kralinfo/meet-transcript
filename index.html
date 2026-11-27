@@ -248,10 +248,11 @@ li .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
     try{
       var r=await fetch("/api/summarize",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text:text,topic:topic})});
       var d={};try{d=await r.json()}catch(e){}
-      if(!r.ok)throw new Error(d.error||("HTTP "+r.status));
+      if(!r.ok)throw new Error(d.detail||d.error||("HTTP "+r.status));
       cacheSet(key,d.summary);show(d.summary);
     }catch(e){
-      show(extractive(text,3)+"\n\n(Resumo simples, sem IA: o serviço está indisponível ou no limite de uso.)");
+      var reason=(e&&e.message)?(" Motivo: "+e.message+"."):"";
+      show(extractive(text,3)+"\n\n(Resumo simples, sem IA: o serviço está indisponível ou no limite de uso."+reason+")");
     }finally{sumBtn.disabled=false}
   }
   sumBtn.addEventListener("click",summarize);

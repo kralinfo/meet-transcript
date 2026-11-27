@@ -1,7 +1,7 @@
 // Vercel Serverless Function: proxy para o modelo de IA. A chave fica só no servidor.
 // Variáveis de ambiente (Project Settings > Environment Variables):
 //   ANTHROPIC_API_KEY  (obrigatória)
-//   SUMMARY_MODEL      (opcional, padrão: claude-haiku-5-5)
+//   SUMMARY_MODEL      (opcional, padrão: claude-3-5-haiku-latest)
 //   ALLOWED_ORIGIN     (opcional, ex.: https://seu-app.vercel.app)
 
 const PROMPTS = {
@@ -19,6 +19,23 @@ const MAX_TOKENS = 500;
 const LIMIT = 20;
 const WINDOW_MS = 60 * 60 * 1000;
 const hits = new Map(); // melhor esforço: reinicia a frio e não é compartilhado entre instâncias
+const REQUEST_TIMEOUT_MS = 30000;
+
+function getAnthropicApiKey() {
+  return process.env.ANTHROPIC_API_KEY || process.env.ANTROPIC_API_KEY || "";
+}
+
+function getSummaryModel() {
+  return process.env.SUMMARY_MODEL || "claude-3-5-haiku-latest";
+}
+
+function parseUpstreamErrorMessage(payload, status) {
+  const upstreamMessage = payload?.error?.message || payload?.message;
+  if (status === 401 || status === 403) return "Chave da Anthropic inválida ou sem permissão";
+  if (status === 429) return "Limite de uso da Anthropic atingido";
+  if (status >= 500) return "Anthropic indisponível no momento";
+  return upstreamMessage || "Falha ao consultar a Anthropic";
+}
 
 function limited(ip) {
   const now = Date.now();
@@ -31,22 +48,28 @@ function limited(ip) {
 // Para trocar de modelo, adicione outro provedor aqui e mude PROVIDER.
 const providers = {
   anthropic: async (system, prompt) => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     const res = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        "x-api-key": process.env.ANTHROPIC_API_KEY,
+        "x-api-key": getAnthropicApiKey(),
         "anthropic-version": "2023-06-01"
       },
       body: JSON.stringify({
-        model: process.env.SUMMARY_MODEL || "claude-haiku-5-5",
+        model: getSummaryModel(),
         max_tokens: MAX_TOKENS,
         system,
         messages: [{ role: "user", content: prompt }]
-      })
+      }),
+      signal: controller.signal
     });
+    clearTimeout(timeout);
     if (!res.ok) {
-      const err = new Error("upstream " + res.status);
+      let payload = null;
+      try { payload = await res.json(); } catch (_) {}
+      const err = new Error(parseUpstreamErrorMessage(payload, res.status));
       err.status = res.status;
       throw err;
     }
@@ -63,7 +86,9 @@ module.exports = async (req, res) => {
   if (allowed && req.headers.origin && req.headers.origin !== allowed)
     return res.status(403).json({ error: "Origem não permitida" });
 
-  if (!process.env.ANTHROPIC_API_KEY) return res.status(500).json({ error: "Serviço não configurado" });
+  if (!getAnthropicApiKey()) {
+    return res.status(500).json({ error: "Serviço não configurado: defina ANTHROPIC_API_KEY" });
+  }
 
   const ip = String(req.headers["x-forwarded-for"] || req.headers["x-real-ip"] || "anon").split(",")[0].trim();
   if (limited(ip)) return res.status(429).json({ error: "Muitos pedidos. Tente de novo mais tarde." });
@@ -80,6 +105,10 @@ module.exports = async (req, res) => {
     const summary = await providers[PROVIDER](SYSTEM, `${instruction}\n\n<transcricao>\n${text}\n</transcricao>`);
     return res.status(200).json({ summary });
   } catch (e) {
-    return res.status(e.status === 429 ? 429 : 503).json({ error: "IA indisponível ou no limite de uso" });
+    const status = e.status || 503;
+    return res.status(status === 429 ? 429 : 503).json({
+      error: "IA indisponível ou no limite de uso",
+      detail: e.message || "Erro ao chamar Anthropic"
+    });
   }
 };
