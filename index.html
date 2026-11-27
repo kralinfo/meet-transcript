@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Gravador com transcrição</title>
+<style>
+:root{
+  box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px);
+  padding-bottom:env(safe-area-inset-bottom,0px);
+  --bg:#eef1f6;--surface:#ffffff;--ink:#14213d;--muted:#5b6785;--line:#d5dbe8;--rec:#d62839;--rec-ink:#ffffff;--ok:#1d6f5c;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){--bg:#0f1626;--surface:#18223a;--ink:#e8ecf6;--muted:#9aa6c4;--line:#2b3757;--rec:#ff5a68;--rec-ink:#1a0a0d;--ok:#5fd0b2;color-scheme:dark}
+}
+:root[data-theme="dark"]{--bg:#0f1626;--surface:#18223a;--ink:#e8ecf6;--muted:#9aa6c4;--line:#2b3757;--rec:#ff5a68;--rec-ink:#1a0a0d;--ok:#5fd0b2;color-scheme:dark}
+*,*::before,*::after{box-sizing:inherit}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Atkinson Hyperlegible","Segoe UI",system-ui,sans-serif;line-height:1.5}
+main{max-width:34rem;margin:0 auto;padding:1.25rem 1rem 3rem}
+h1{font-size:1.5rem;font-weight:700;margin:0 0 .25rem;letter-spacing:-.01em}
+.sub{color:var(--muted);margin:0 0 1.5rem;font-size:.95rem}
+.stage{background:var(--surface);border:1px solid var(--line);border-radius:20px;padding:1.5rem 1rem;text-align:center}
+.timer{font-variant-numeric:tabular-nums;font-size:2.75rem;font-weight:700;letter-spacing:.02em}
+.status{color:var(--muted);min-height:1.5em;font-size:.95rem;margin-bottom:1rem}
+.rec{width:6.5rem;height:6.5rem;border-radius:50%;border:0;background:var(--rec);color:var(--rec-ink);font:inherit;font-weight:700;font-size:1rem;cursor:pointer;display:inline-grid;place-items:center;box-shadow:0 0 0 8px color-mix(in srgb,var(--rec) 18%,transparent)}
+.rec.on{border-radius:22px;animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 16px color-mix(in srgb,var(--rec) 8%,transparent)}}
+@media (prefers-reduced-motion:reduce){.rec.on{animation:none}}
+button:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.row{display:flex;gap:.5rem;align-items:center;justify-content:center;margin-top:1.25rem;flex-wrap:wrap}
+select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:.5rem .6rem}
+section{margin-top:1.5rem}
+h2{font-size:1.05rem;margin:0 0 .5rem}
+audio{width:100%}
+textarea{width:100%;min-height:11rem;resize:vertical;font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:.85rem;line-height:1.55}
+.btn{font:inherit;font-weight:600;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:.55rem .9rem;cursor:pointer}
+.btn.primary{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.note{background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--rec);border-radius:10px;padding:.7rem .9rem;font-size:.92rem;margin-top:1rem}
+ul{list-style:none;margin:0;padding:0}
+li{display:flex;gap:.5rem;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:.6rem .75rem;margin-bottom:.5rem}
+li button.open{flex:1;text-align:left;background:none;border:0;font:inherit;color:var(--ink);cursor:pointer;min-width:0}
+li small{display:block;color:var(--muted)}
+li .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<main>
+  <h1>Gravador com transcrição</h1>
+  <p class="sub">Toque para gravar. As falas viram texto enquanto você fala.</p>
+
+  <div class="stage">
+    <div class="timer" id="timer" aria-live="off">00:00</div>
+    <div class="status" id="status" aria-live="polite">Pronto para gravar</div>
+    <button class="rec" id="recBtn" type="button">Gravar</button>
+    <div class="row">
+      <label for="lang" class="sub" style="margin:0">Idioma da fala</label>
+      <select id="lang">
+        <option value="pt-BR">Português (Brasil)</option>
+        <option value="pt-PT">Português (Portugal)</option>
+        <option value="en-US">English (US)</option>
+        <option value="es-ES">Español</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="note hidden" id="unsupported">Este navegador não faz transcrição ao vivo. Abra o link no Chrome (Android) ou no Safari (iPhone) para transcrever. A gravação de áudio continua funcionando.</div>
+
+  <section id="resultSec" class="hidden">
+    <h2>Áudio gravado</h2>
+    <audio id="player" controls></audio>
+    <div class="row" style="justify-content:flex-start">
+      <button class="btn" id="dlAudio" type="button">Baixar áudio</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>Transcrição</h2>
+    <textarea id="text" placeholder="O texto aparece aqui enquanto você grava. Você pode corrigir depois." aria-label="Transcrição"></textarea>
+    <div class="row" style="justify-content:flex-start">
+      <button class="btn primary" id="saveBtn" type="button">Salvar transcrição</button>
+      <button class="btn" id="copyBtn" type="button">Copiar</button>
+      <button class="btn" id="txtBtn" type="button">Baixar .txt</button>
+      <button class="btn" id="clearBtn" type="button">Limpar</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>Resumo e análise</h2>
+    <div class="row" style="justify-content:flex-start">
+      <select id="topic" aria-label="Tipo de resumo">
+        <option value="curto">Resumo curto</option>
+        <option value="topicos">Pontos principais (lista)</option>
+        <option value="acoes">Tarefas e próximos passos</option>
+        <option value="analise">Análise: tema, tom e dúvidas</option>
+      </select>
+      <button class="btn primary" id="sumBtn" type="button">Gerar resumo</button>
+    </div>
+    <div class="note hidden" id="sumOut" style="white-space:pre-wrap" aria-live="polite"></div>
+  </section>
+
+  <section id="histSec" class="hidden">
+    <h2>Transcrições salvas neste aparelho</h2>
+    <ul id="hist"></ul>
+  </section>
+</main>
+
+<script>
+(function(){
+  var $=function(id){return document.getElementById(id)};
+  var recBtn=$("recBtn"),timerEl=$("timer"),statusEl=$("status"),textEl=$("text"),player=$("player");
+  var SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!SR) $("unsupported").classList.remove("hidden");
+
+  var stream=null,recorder=null,chunks=[],recog=null,recording=false,tick=null,t0=0,audioBlob=null,audioUrl=null;
+  var baseText="",finalText="";
+
+  function fmt(s){var m=Math.floor(s/60),r=s%60;return String(m).padStart(2,"0")+":"+String(r).padStart(2,"0")}
+  function setStatus(s){statusEl.textContent=s;statusEl.style.color=""}
+
+  async function start(){
+    try{
+      stream=await navigator.mediaDevices.getUserMedia({audio:true});
+    }catch(e){
+      var n=e&&e.name;
+      var msg=!navigator.mediaDevices?"Este navegador não liberou o microfone para esta página. Abra o link diretamente no Safari.":(n==="NotAllowedError"?"Microfone bloqueado. No iPhone, vá em Ajustes > Chrome > Microfone, ative e recarregue a página.":"Não foi possível usar o microfone ("+(n||"erro")+"). Tente abrir o link no Safari.");
+      setStatus(msg);statusEl.style.color="var(--rec)";
+      return;
+    }
+    chunks=[];audioBlob=null;
+    try{
+      recorder=new MediaRecorder(stream);
+      recorder.ondataavailable=function(e){if(e.data&&e.data.size)chunks.push(e.data)};
+      recorder.onstop=function(){
+        audioBlob=new Blob(chunks,{type:recorder.mimeType||"audio/webm"});
+        if(audioUrl)URL.revokeObjectURL(audioUrl);
+        audioUrl=URL.createObjectURL(audioBlob);
+        player.src=audioUrl;
+        $("resultSec").classList.remove("hidden");
+      };
+      recorder.start();
+    }catch(e){recorder=null}
+
+    baseText=textEl.value.trim();finalText="";
+    if(SR){
+      recog=new SR();
+      recog.lang=$("lang").value;
+      recog.continuous=true;
+      recog.interimResults=true;
+      recog.onresult=function(ev){
+        var interim="";
+        for(var i=ev.resultIndex;i<ev.results.length;i++){
+          var r=ev.results[i];
+          if(r.isFinal)finalText+=r[0].transcript+" ";else interim+=r[0].transcript;
+        }
+        textEl.value=(baseText?baseText+"\n":"")+(finalText+interim).trim();
+        textEl.scrollTop=textEl.scrollHeight;
+      };
+      recog.onerror=function(ev){
+        if(ev.error==="not-allowed"||ev.error==="service-not-allowed")setStatus("Transcrição bloqueada. Permita o reconhecimento de voz.");
+      };
+      recog.onend=function(){if(recording){try{recog.start()}catch(e){}}};
+      try{recog.start()}catch(e){}
+    }
+
+    recording=true;t0=Date.now();
+    recBtn.textContent="Parar";recBtn.classList.add("on");
+    setStatus(SR?"Gravando e transcrevendo…":"Gravando…");
+    tick=setInterval(function(){timerEl.textContent=fmt(Math.floor((Date.now()-t0)/1000))},250);
+  }
+
+  function stop(){
+    recording=false;clearInterval(tick);
+    if(recog){try{recog.stop()}catch(e){}}
+    if(recorder&&recorder.state!=="inactive"){try{recorder.stop()}catch(e){}}
+    if(stream){stream.getTracks().forEach(function(t){t.stop()})}
+    recBtn.textContent="Gravar";recBtn.classList.remove("on");
+    setStatus("Gravação concluída. Revise o texto abaixo.");
+  }
+
+  recBtn.addEventListener("click",function(){recording?stop():start()});
+
+  function download(name,blob){
+    var a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;
+    document.body.appendChild(a);a.click();a.remove();
+  }
+  $("dlAudio").addEventListener("click",function(){
+    if(!audioBlob)return;
+    var ext=(audioBlob.type.indexOf("mp4")>-1)?"m4a":"webm";
+    download("gravacao."+ext,audioBlob);
+  });
+  $("txtBtn").addEventListener("click",function(){
+    download("transcricao.txt",new Blob([textEl.value],{type:"text/plain"}));
+  });
+  $("copyBtn").addEventListener("click",function(){
+    textEl.select();
+    try{navigator.clipboard.writeText(textEl.value).then(function(){setStatus("Texto copiado")},function(){document.execCommand("copy");setStatus("Texto copiado")})}
+    catch(e){try{document.execCommand("copy");setStatus("Texto copiado")}catch(_){}}
+  });
+  $("clearBtn").addEventListener("click",function(){textEl.value="";timerEl.textContent="00:00";setStatus("Pronto para gravar")});
+
+  /* histórico (só texto, guardado neste navegador) */
+  var KEY="transcricoes";
+  function load(){try{return JSON.parse(localStorage.getItem(KEY)||"[]")}catch(e){return []}}
+  function persist(a){try{localStorage.setItem(KEY,JSON.stringify(a))}catch(e){}}
+  function render(){
+    var a=load(),ul=$("hist");ul.innerHTML="";
+    $("histSec").classList.toggle("hidden",!a.length);
+    a.forEach(function(it,i){
+      var li=document.createElement("li");
+      var b=document.createElement("button");b.className="open";b.type="button";
+      var t=document.createElement("span");t.className="t";t.textContent=it.text.slice(0,80)||"(vazio)";
+      var s=document.createElement("small");s.textContent=new Date(it.at).toLocaleString("pt-BR");
+      b.appendChild(t);b.appendChild(s);
+      b.addEventListener("click",function(){textEl.value=it.text;window.scrollTo({top:0,behavior:"smooth"})});
+      var d=document.createElement("button");d.className="btn";d.type="button";d.textContent="Excluir";
+      d.addEventListener("click",function(){var x=load();x.splice(i,1);persist(x);render()});
+      li.appendChild(b);li.appendChild(d);ul.appendChild(li);
+    });
+  }
+  $("saveBtn").addEventListener("click",function(){
+    var v=textEl.value.trim();if(!v)return;
+    var a=load();a.unshift({at:Date.now(),text:v});persist(a.slice(0,30));render();setStatus("Transcrição salva");
+  });
+  /* resumo via função serverless, com cache e fallback sem IA */
+  var sumBtn=$("sumBtn"),sumOut=$("sumOut"),CKEY="resumos";
+  function show(t){sumOut.classList.remove("hidden");sumOut.textContent=t}
+  function hash(s){var h=5381;for(var i=0;i<s.length;i++){h=((h<<5)+h+s.charCodeAt(i))|0}return String(h>>>0)}
+  function cacheGet(k){try{return JSON.parse(localStorage.getItem(CKEY)||"{}")[k]||null}catch(e){return null}}
+  function cacheSet(k,v){try{var o=JSON.parse(localStorage.getItem(CKEY)||"{}");var ks=Object.keys(o);if(ks.length>=40)delete o[ks[0]];o[k]=v;localStorage.setItem(CKEY,JSON.stringify(o))}catch(e){}}
+  var STOP=new Set("de a o que e do da em um para com não uma os no se na por mais as dos como mas foi ao ele das tem seu sua ou ser quando muito nos já está também só pelo pela até isso ela entre era depois sem mesmo aos ter seus quem nas esse eles você tinha foram essa num nem suas meu minha numa pelos elas havia seja qual nós tenho lhe deles essas esses este dele".split(" "));
+  function extractive(text,n){
+    var sents=text.replace(/\s+/g," ").match(/[^.!?]+[.!?]*/g)||[text],freq={};
+    (text.toLowerCase().match(/[a-zà-ú]+/g)||[]).forEach(function(w){if(w.length>2&&!STOP.has(w))freq[w]=(freq[w]||0)+1});
+    var sc=sents.map(function(s,i){var w=s.toLowerCase().match(/[a-zà-ú]+/g)||[],t=0;w.forEach(function(x){t+=freq[x]||0});return{i:i,s:s.trim(),v:t/(w.length||1)}});
+    sc.sort(function(a,b){return b.v-a.v});
+    return sc.slice(0,n).sort(function(a,b){return a.i-b.i}).map(function(x){return x.s}).join(" ");
+  }
+  async function summarize(){
+    var text=textEl.value.trim();
+    if(text.length<30){show("Grave ou digite um texto maior antes de resumir.");return}
+    var topic=$("topic").value,key=topic+":"+hash(text),c=cacheGet(key);
+    if(c){show(c+"\n\n(do cache, sem custo de IA)");return}
+    sumBtn.disabled=true;show("Gerando…");
+    try{
+      var r=await fetch("/api/summarize",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text:text,topic:topic})});
+      var d={};try{d=await r.json()}catch(e){}
+      if(!r.ok)throw new Error(d.error||("HTTP "+r.status));
+      cacheSet(key,d.summary);show(d.summary);
+    }catch(e){
+      show(extractive(text,3)+"\n\n(Resumo simples, sem IA: o serviço está indisponível ou no limite de uso.)");
+    }finally{sumBtn.disabled=false}
+  }
+  sumBtn.addEventListener("click",summarize);
+  render();
+})();
+</script>
+</body>
+</html>
