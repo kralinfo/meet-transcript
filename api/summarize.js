@@ -1,8 +1,10 @@
 // Vercel Serverless Function: proxy para o modelo de IA. A chave fica só no servidor.
 // Variáveis de ambiente (Project Settings > Environment Variables):
-//   SUMMARY_PROVIDER   (opcional: ollama | anthropic)
+//   SUMMARY_PROVIDER   (opcional: ollama | huggingface | anthropic)
 //   OLLAMA_URL         (opcional, ex.: http://127.0.0.1:11434)
 //   OLLAMA_MODEL       (opcional, padrão: llama3.2:3b)
+//   HF_API_KEY         (opcional, token Hugging Face para limites maiores)
+//   HF_MODEL           (opcional, padrão: google/flan-t5-base)
 //   ANTHROPIC_API_KEY  (opcional, necessário se usar anthropic)
 //   SUMMARY_MODEL      (opcional, padrão: claude-3-5-haiku-latest)
 //   ALLOWED_ORIGIN     (opcional, ex.: https://seu-app.vercel.app)
@@ -40,12 +42,29 @@ function getOllamaModel() {
   return process.env.OLLAMA_MODEL || "llama3.2:3b";
 }
 
+function getHuggingFaceApiKey() {
+  return process.env.HF_API_KEY || process.env.HUGGINGFACE_API_KEY || "";
+}
+
+function getHuggingFaceModel() {
+  return process.env.HF_MODEL || "google/flan-t5-base";
+}
+
 function getProvider() {
   const forced = String(process.env.SUMMARY_PROVIDER || "").trim().toLowerCase();
-  if (forced === "ollama" || forced === "anthropic") return forced;
+  if (forced === "ollama" || forced === "huggingface" || forced === "anthropic") return forced;
   if (getOllamaUrl()) return "ollama";
+  if (getHuggingFaceApiKey()) return "huggingface";
   if (getAnthropicApiKey()) return "anthropic";
-  return "";
+  return "huggingface";
+}
+
+function parseHuggingFaceErrorMessage(payload, status) {
+  const upstreamMessage = payload?.error || payload?.message;
+  if (status === 401 || status === 403) return "Token do Hugging Face inválido ou sem permissão";
+  if (status === 429) return "Limite de uso do Hugging Face atingido";
+  if (status >= 500) return "Hugging Face indisponível no momento";
+  return upstreamMessage || "Falha ao consultar Hugging Face";
 }
 
 function parseUpstreamErrorMessage(payload, status) {
@@ -127,6 +146,48 @@ const providers = {
     }
     const data = await res.json();
     return String(data?.response || "").trim();
+  },
+  huggingface: async (system, prompt) => {
+    const model = encodeURIComponent(getHuggingFaceModel());
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    const headers = { "content-type": "application/json" };
+    const key = getHuggingFaceApiKey();
+    if (key) headers.authorization = `Bearer ${key}`;
+
+    let res;
+    try {
+      res = await fetch(`https://api-inference.huggingface.co/models/${model}`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          inputs: `${system}\n\n${prompt}`,
+          parameters: {
+            max_new_tokens: MAX_TOKENS,
+            return_full_text: false
+          }
+        }),
+        signal: controller.signal
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
+
+    let data = null;
+    try { data = await res.json(); } catch (_) {}
+    if (!res.ok) {
+      const err = new Error(parseHuggingFaceErrorMessage(data, res.status));
+      err.status = res.status;
+      throw err;
+    }
+
+    if (Array.isArray(data) && data[0]?.generated_text) {
+      return String(data[0].generated_text).trim();
+    }
+    if (typeof data?.generated_text === "string") {
+      return data.generated_text.trim();
+    }
+    throw new Error("Resposta inesperada do Hugging Face");
   }
 };
 
@@ -138,16 +199,16 @@ module.exports = async (req, res) => {
     return res.status(403).json({ error: "Origem não permitida" });
 
   const provider = getProvider();
-  if (!provider) {
-    return res.status(500).json({
-      error: "Serviço não configurado",
-      detail: "Defina OLLAMA_URL (grátis/local) ou ANTHROPIC_API_KEY"
-    });
-  }
   if (provider === "ollama" && !getOllamaUrl()) {
     return res.status(500).json({
       error: "Serviço não configurado",
       detail: "Defina OLLAMA_URL para usar o provedor local"
+    });
+  }
+  if (provider === "huggingface" && !getHuggingFaceApiKey()) {
+    return res.status(503).json({
+      error: "Hugging Face exige autenticação para este modelo",
+      detail: "Defina HF_API_KEY (token gratuito) ou configure OLLAMA_URL"
     });
   }
   if (provider === "anthropic" && !getAnthropicApiKey()) {
